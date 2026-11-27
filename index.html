@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#181818">
+  <meta name="theme-color" content="#0b0c0f">
   <meta name="color-scheme" content="light dark">
   <meta name="description" content="简洁、准确、隐私友好的 VPS 剩余价值计算器，支持实时汇率、交易溢价和卡片导出。">
   <meta property="og:title" content="VPS Value · 剩余价值计算器">
@@ -11,7 +11,7 @@
   <title>VPS Value · 剩余价值计算器</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="stylesheet" href="./style.css?v=20261020-currency-code-1">
+  <link rel="stylesheet" href="./style.css?v=20261127-ui-1">
   <script>
     (() => {
       let saved = 'system';
@@ -19,7 +19,7 @@
       if (!['system','light','dark'].includes(saved)) saved = 'system';
       const dark = saved === 'dark' || (saved === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
       const theme = dark ? 'dark' : 'light';
-      const color = dark ? '#181818' : '#f4f7fb';
+      const color = dark ? '#0b0c0f' : '#f5f6f8';
       document.documentElement.dataset.theme = theme;
       document.documentElement.dataset.themeMode = saved;
       document.documentElement.style.colorScheme = theme;
@@ -34,7 +34,6 @@
   <div class="safari-tint safari-tint-bottom" aria-hidden="true"></div>
   <div class="ambient ambient-one" aria-hidden="true"></div>
   <div class="ambient ambient-two" aria-hidden="true"></div>
-  <div class="grid-noise" aria-hidden="true"></div>
 
   <div class="app-shell">
     <header class="topbar">
@@ -59,7 +58,7 @@
 
     <main class="calculator" id="calculator">
       <section class="panel input-panel" aria-label="计算参数">
-        <div class="field-grid two price-currency-grid">
+        <div class="field-grid price-currency-grid">
           <div class="field">
             <label for="price">续费金额 <span id="priceCny">≈ ¥0.00</span></label>
             <div class="input-wrap money-input">
@@ -91,7 +90,7 @@
           </div>
         </fieldset>
 
-        <div class="field-grid two">
+        <div class="field-grid">
           <div class="field">
             <label for="tradeDate">交易日期</label>
             <div class="input-wrap date-wrap">
@@ -110,26 +109,42 @@
 
       </section>
       <section class="panel result-panel" aria-label="剩余价值计算结果">
+        <div class="export-header" aria-hidden="true">
+          <div class="export-brand">
+            <span class="export-brand-mark">
+              <svg viewBox="0 0 48 48"><path d="M11 10.5h26a5.5 5.5 0 0 1 5.5 5.5v16a5.5 5.5 0 0 1-5.5 5.5H11A5.5 5.5 0 0 1 5.5 32V16A5.5 5.5 0 0 1 11 10.5Z"/><path d="M12 18h12M12 25h7"/><circle cx="34" cy="20" r="2"/><circle cx="34" cy="28" r="2"/></svg>
+            </span>
+            <strong>VPS 剩余价值</strong>
+          </div>
+          <span class="export-date" id="exportTradeDate">-</span>
+        </div>
         <div class="export-renewal">
           <div><span>续费金额</span><strong id="exportRenewalAmount">0.00 USD</strong></div>
           <div><span>续费周期</span><strong id="exportRenewalCycle">年付</strong></div>
         </div>
         <div class="remaining-value-label">剩余价值</div>
         <div class="hero-value">
-          <span class="hero-amount"><span class="currency-mark">¥</span><strong id="remainingCny">0.00</strong></span> <small id="remainingOriginal">≈ 0.00 USD</small>
+          <span class="hero-amount"><span class="currency-mark">¥</span><strong id="remainingCny">0.00</strong></span>
+          <small id="remainingOriginal">≈ 0.00 USD</small>
         </div>
 
         <div class="progress-block">
-          <div class="progress-meta"><span>剩余周期</span></div>
-          <div class="progress-caption"><span class="days-caption"><span>剩余</span><span class="day-space"> </span><b id="daysRemaining">0</b><span class="day-space"> </span><span>天</span></span><span id="dueCaption">未选择到期日</span></div>
+          <div class="progress-meta"><span>剩余周期</span><span id="dueCaption">未选择到期日</span></div>
+          <div class="progress-bar" aria-hidden="true"><span id="remainingProgressBar"></span></div>
+          <div class="progress-caption"><span class="days-caption"><span>剩余</span><b id="daysRemaining">0</b><span>天</span></span><span id="remainingPercent">0%</span></div>
         </div>
 
         <div class="deal-card">
-          <div class="deal-heading"><div><span>交易估值</span><small>输入售出价格自动计算</small></div></div>
+          <div class="deal-heading"><span>交易估值</span><small>输入售出价格自动计算</small></div>
           <div class="deal-fields">
             <label><span>售出价格</span><div><b>¥</b><input id="salePrice" type="number" step="0.01" inputmode="decimal" placeholder="0.00"></div></label>
-            <label><span>溢价 / 折价</span><div><b>¥</b><input id="premium" type="number" step="0.01" inputmode="decimal" placeholder="0.00" readonly><span class="export-deal-badge" id="exportDealBadge">原价转让</span></div></label>
+            <label><span>溢价 / 折价</span><div><b>¥</b><input id="premium" type="number" step="0.01" inputmode="decimal" placeholder="0.00" readonly><span class="export-deal-badge" id="exportDealBadge" data-state="par">原价转让</span></div></label>
           </div>
+        </div>
+
+        <div class="export-footer" aria-hidden="true">
+          <span id="exportRateInfo">汇率 · 1 USD ≈ — CNY</span>
+          <span>仅供参考</span>
         </div>
 
         <div class="action-grid">
@@ -154,6 +169,6 @@
   </dialog>
 
   <script src="https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/dist/html-to-image.js" defer></script>
-  <script src="./app.js?v=20261020-rate-retry-1" defer></script>
+  <script src="./app.js?v=20261127-ui-1" defer></script>
 </body>
 </html>
