@@ -3,7 +3,7 @@ const els = Object.fromEntries([
   'price', 'currency', 'currencySymbol', 'priceCny', 'tradeDate', 'dueDate', 'currencyRate',
   'remainingCny', 'remainingOriginal', 'daysRemaining', 'dueCaption',
   'remainingProgressBar', 'remainingPercent',
-  'exportRenewalAmount', 'exportRenewalCycle', 'exportTradeDate', 'exportRateInfo', 'exportDealBadge',
+  'exportRenewalAmount', 'exportRenewalCycle', 'exportTradeDate', 'exportRateInfo', 'exportDealBadge', 'exportSale', 'exportPremium',
   'premium', 'salePrice', 'toast', 'themeButton', 'calculator',
   'copyDetails', 'exportImage', 'imageDialog', 'imageStage', 'generatedImage',
   'downloadImage', 'nativeShare', 'closeDialog', 'githubLink', 'imageStatus'
@@ -23,9 +23,9 @@ const SLIDER_MODES = ['light', 'system', 'dark'];
 const THEME_LABELS = { system: '跟随系统', light: '日间模式', dark: '夜间模式' };
 
 let cycleDays = 365;
-let remainingCny = 0;
-let remainingOriginal = 0;
-let lastDealEdit = 'premium';
+let valuation;
+let manualSale = null; // null means automatic; a sale of zero is explicit.
+let adjustment = 0;    // Signed premium from legacy URLs, in cents.
 let generatedBlob = null;
 let exchangeRate = null;
 let rateRequestId = 0;
@@ -43,7 +43,10 @@ const dateDisplays = Object.fromEntries(['tradeDate', 'dueDate'].map((id) => {
   return [id, label];
 }));
 
-const currentRate = () => (els.currency.value === 'CNY' ? 1 : exchangeRate);
+const moneyFormat = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const rateFormat = new Intl.NumberFormat('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 12, useGrouping: false });
+const fmt = (cents) => moneyFormat.format(cents / 100);
+const decimal = (cents) => (cents / 100).toFixed(2);
 
 function localDateString(date = new Date()) {
   const y = date.getFullYear();
@@ -52,22 +55,22 @@ function localDateString(date = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
-function parseLocalDate(value) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return null;
-  const [y, m, d] = value.split('-').map(Number);
-  const date = new Date(y, m - 1, d);
-  return Number.isNaN(date.getTime()) ? null : date;
+// All monetary results are integer cents. Round only after applying both
+// the day fraction and the full exchange rate, never an intermediate amount.
+function roundCents(value) {
+  const magnitude = Math.abs(value);
+  return Math.sign(value) * Math.round(magnitude + magnitude * Number.EPSILON);
 }
 
-function fmt(value, digits = 2) {
-  return Number.isFinite(value)
-    ? value.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits })
-    : '0.00';
-}
-
-function toNumber(input, fallback = 0) {
-  const value = Number.parseFloat(input.value);
-  return Number.isFinite(value) ? value : fallback;
+function readAmount(input) {
+  const value = input.valueAsNumber;
+  if (!Number.isFinite(value)) return null;
+  const cents = roundCents(value * 100);
+  if (value < 0 || !Number.isSafeInteger(cents)) {
+    input.value = '0';
+    return 0;
+  }
+  return cents;
 }
 
 function showToast(text) {
@@ -77,7 +80,7 @@ function showToast(text) {
   showToast.timer = setTimeout(() => els.toast.classList.remove('show'), 1800);
 }
 
-async function copyText(text, message = '已复制') {
+async function copyText(text, message) {
   try {
     await navigator.clipboard.writeText(text);
   } catch (_) {
@@ -86,46 +89,39 @@ async function copyText(text, message = '已复制') {
     area.style.position = 'fixed';
     area.style.opacity = '0';
     document.body.appendChild(area);
-    area.select();
-    document.execCommand('copy');
-    area.remove();
+    let copied = false;
+    try {
+      area.select();
+      copied = document.execCommand('copy');
+    } catch (_) {
+      // Some browsers disable both clipboard APIs.
+    } finally {
+      area.remove();
+    }
+    if (!copied) return showToast('复制失败，请检查剪贴板权限');
   }
   showToast(message);
 }
 
-function loadState() {
-  els.price.value = '';
-  els.currency.value = 'USD';
-  els.premium.value = '';
-  els.salePrice.value = '';
-  els.tradeDate.value = '';
-  els.dueDate.value = '';
-
-  const reloading = performance.getEntriesByType('navigation')[0]?.type === 'reload';
-  const params = new URLSearchParams(reloading ? '' : location.search);
-  if (reloading) history.replaceState(null, '', location.pathname);
-
-  const state = {};
-  for (const key of ['price', 'currency', 'tradeDate', 'dueDate', 'premium', 'salePrice']) {
-    if (params.has(key)) state[key] = params.get(key);
-  }
-  if (params.has('cycle')) state.cycleDays = Number(params.get('cycle'));
-
-  if (state.price != null) els.price.value = state.price;
-  if (state.currency && [...els.currency.options].some((o) => o.value === state.currency)) {
-    els.currency.value = state.currency;
-  }
-  if (state.tradeDate) els.tradeDate.value = state.tradeDate;
-  if (state.dueDate) els.dueDate.value = state.dueDate;
-  if (state.premium != null) els.premium.value = state.premium;
-  if (state.salePrice != null) els.salePrice.value = state.salePrice;
-
-  cycleDays = cycleNames[state.cycleDays] ? Number(state.cycleDays) : 365;
-  lastDealEdit = state.salePrice != null ? 'sale' : 'premium';
+function setCycle(days) {
+  cycleDays = cycleNames[days] ? days : 365;
   cycleButtons.forEach((b) => b.classList.toggle('active', Number(b.dataset.days) === cycleDays));
 }
 
-function setDefaults() {
+function loadState() {
+  if (performance.getEntriesByType('navigation')[0]?.type === 'reload') {
+    history.replaceState(null, '', location.pathname);
+  }
+  const params = new URLSearchParams(location.search);
+  for (const id of ['price', 'tradeDate', 'dueDate', 'salePrice']) {
+    els[id].value = params.get(id) ?? '';
+  }
+  els.currency.value = params.get('currency') || 'USD';
+  if (!els.currency.value) els.currency.value = 'USD';
+  setCycle(Number(params.get('cycle')));
+  manualSale = readAmount(els.salePrice);
+  const premium = roundCents(Number(params.get('premium')) * 100);
+  adjustment = manualSale === null && Number.isSafeInteger(premium) ? premium : 0;
   if (!els.tradeDate.value) els.tradeDate.value = localDateString();
   if (!els.dueDate.value) {
     const due = new Date();
@@ -135,117 +131,135 @@ function setDefaults() {
 }
 
 function updateCurrencyUi() {
-  const code = els.currency.value;
-  els.currencySymbol.textContent = code;
-  const rate = currentRate();
+  els.currencySymbol.textContent = els.currency.value;
   const value = document.createElement('span');
   value.className = 'exchange-rate-value';
-  value.textContent = Number.isFinite(rate) ? rate.toFixed(4) : '…';
+  value.textContent = exchangeRate === null ? '…' : rateFormat.format(exchangeRate);
   const caption = document.createElement('span');
   caption.className = 'exchange-rate-caption';
   caption.textContent = '汇率';
   els.currencyRate.replaceChildren('· ', caption, ' ', value, ' CNY');
 }
 
+function estimate(price, days, cycle, rate) {
+  return {
+    price, days,
+    original: roundCents(price * days / cycle),
+    renewal: rate === null ? null : roundCents(price * rate),
+    remaining: rate === null ? null : roundCents(price * days * rate / cycle)
+  };
+}
+
 function calculate() {
+  // Date inputs expose UTC midnight, so a calendar day is always 24 hours here.
+  const duration = els.dueDate.valueAsNumber - els.tradeDate.valueAsNumber;
+  const days = Number.isFinite(duration) ? Math.max(0, duration / MS_DAY) : 0;
+  valuation = estimate(readAmount(els.price) ?? 0, days, cycleDays, exchangeRate);
+  renderValue(valuation);
+  updateDeal();
+}
+
+function renderValue({ price, days, original, remaining, renewal }) {
   for (const id of ['tradeDate', 'dueDate']) {
     const parts = els[id].value.split('-');
     dateDisplays[id].textContent = parts.length === 3
       ? `${parts[0]}年${Number(parts[1])}月${Number(parts[2])}日`
       : '选择日期';
   }
-
-  const price = Math.max(0, toNumber(els.price));
-  const rate = currentRate() ?? NaN;
-  const hasRate = Number.isFinite(rate);
-  const trade = parseLocalDate(els.tradeDate.value);
-  const due = parseLocalDate(els.dueDate.value);
-  const days = trade && due ? Math.max(0, Math.ceil((due - trade) / MS_DAY)) : 0;
-  const ratio = cycleDays ? Math.min(1, Math.max(0, days / cycleDays)) : 0;
-
-  remainingOriginal = cycleDays ? (price / cycleDays) * days : 0;
-  remainingCny = remainingOriginal * rate;
-
-  els.priceCny.textContent = `≈ ¥${hasRate ? fmt(price * rate) : '—'}`;
+  const hasRate = remaining !== null;
+  const percent = Math.min(1, days / cycleDays) * 100;
+  els.priceCny.textContent = `≈ ¥${hasRate ? fmt(renewal) : '—'}`;
   els.exportRenewalAmount.textContent = `${fmt(price)} ${els.currency.value}`;
   els.exportRenewalCycle.textContent = cycleNames[cycleDays];
   els.exportTradeDate.textContent = els.tradeDate.value ? `${els.tradeDate.value} 交易` : '';
-  els.exportRateInfo.textContent = hasRate ? `汇率 · 1 ${els.currency.value} ≈ ${rate.toFixed(4)} CNY` : '汇率获取中';
-  els.remainingProgressBar.style.width = `${(ratio * 100).toFixed(1)}%`;
-  els.remainingPercent.textContent = `${Math.round(ratio * 100)}%`;
-  els.remainingCny.textContent = hasRate ? fmt(remainingCny) : '—';
-  els.remainingOriginal.textContent = `≈ ${fmt(remainingOriginal)} ${els.currency.value}`;
+  els.exportRateInfo.textContent = hasRate ? `汇率 · ${rateText()}` : '汇率获取中';
+  els.remainingProgressBar.style.width = `${percent.toFixed(1)}%`;
+  els.remainingPercent.textContent = `${Math.round(percent)}%`;
+  els.remainingCny.textContent = hasRate ? fmt(remaining) : '—';
+  els.remainingOriginal.textContent = `≈ ${fmt(original)} ${els.currency.value}`;
   els.daysRemaining.textContent = String(days);
-  els.dueCaption.textContent = due ? `${els.dueDate.value} 到期` : '未选择到期日';
-
+  els.dueCaption.textContent = els.dueDate.value ? `${els.dueDate.value} 到期` : '未选择到期日';
   for (const id of ['copyDetails', 'exportImage', 'premium', 'salePrice']) els[id].disabled = !hasRate;
-  if (hasRate) syncDealFields();
 }
 
-function syncDealFields() {
-  if (lastDealEdit === 'sale') {
-    const sale = Number.parseFloat(els.salePrice.value);
-    els.premium.value = Number.isFinite(sale) ? (sale - remainingCny).toFixed(2) : '';
-  } else {
-    const premium = Number.parseFloat(els.premium.value);
-    const value = Number.isFinite(premium) ? premium : 0;
-    if (document.activeElement !== els.salePrice) {
-      els.salePrice.value = (remainingCny + value).toFixed(2);
-    }
+function updateDeal() {
+  const { remaining } = valuation;
+  const ready = remaining !== null;
+  const sale = ready ? manualSale ?? Math.max(0, remaining + adjustment) : null;
+  const premium = ready ? sale - remaining : null;
+  valuation.sale = sale;
+  valuation.premium = premium;
+  if (document.activeElement !== els.salePrice) {
+    els.salePrice.value = ready ? decimal(sale) : '';
   }
-  updateDealBadge();
-}
-
-function updateDealBadge() {
-  const premium = Number.parseFloat(els.premium.value) || 0;
+  els.premium.value = ready ? decimal(premium) : '';
+  els.exportDealBadge.hidden = !ready;
+  if (!ready) return;
+  els.exportSale.textContent = decimal(sale);
+  els.exportPremium.textContent = decimal(premium);
   els.exportDealBadge.textContent = premium > 0 ? '溢价转让' : premium < 0 ? '折价转让' : '原价转让';
   els.exportDealBadge.dataset.state = premium > 0 ? 'premium' : premium < 0 ? 'discount' : 'par';
 }
 
 async function fetchRate(attempt = 0) {
   clearTimeout(rateRetryTimer);
+  rateRetryTimer = 0;
   const code = els.currency.value;
   const requestId = ++rateRequestId;
   if (attempt === 0) {
     exchangeRate = code === 'CNY' ? 1 : null;
     updateCurrencyUi();
     calculate();
+    els.currencyRate.title = code === 'CNY' ? '人民币无需换算' : '正在获取最新汇率';
   }
-  els.currencyRate.title = code === 'CNY' ? '人民币无需换算' : attempt ? '汇率获取失败，正在自动重试' : '正在获取最新汇率';
   if (code === 'CNY') return;
 
+  let data;
   try {
-    const res = await fetch(
-      `https://api.frankfurter.dev/v1/latest?from=${encodeURIComponent(code)}&to=CNY`,
-      { cache: 'no-store', signal: AbortSignal.timeout(8000) }
-    );
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    const value = Number(data.rates?.CNY);
-    if (!Number.isFinite(value) || value <= 0) throw new Error('汇率无效');
+    const res = await fetch(`https://api.frankfurter.dev/v2/rate/${code}/CNY`, {
+      cache: 'no-store', signal: AbortSignal.timeout(8000)
+    });
     if (requestId !== rateRequestId) return;
-    exchangeRate = Number(value.toFixed(4));
-    updateCurrencyUi();
-    els.currencyRate.title = `更新于 ${data.date || '今天'}`;
-    calculate();
+    if ([400, 404, 422].includes(res.status)) {
+      els.currencyRate.textContent = '· 暂无汇率';
+      els.currencyRate.title = '该币种暂无汇率，请切换币种';
+      return;
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    data = await res.json();
+    if (data.base !== code || data.quote !== 'CNY' || !Number.isFinite(data.rate) || data.rate <= 0) {
+      throw new Error('汇率无效');
+    }
   } catch (_) {
     if (requestId !== rateRequestId) return;
-    // Keep the "…" placeholder and retry quietly until the rate arrives.
     els.currencyRate.title = '汇率获取失败，正在自动重试';
-    rateRetryTimer = setTimeout(() => fetchRate(attempt + 1), RATE_RETRY_MS[Math.min(attempt, RATE_RETRY_MS.length - 1)]);
+    const delay = RATE_RETRY_MS[Math.min(attempt, RATE_RETRY_MS.length - 1)];
+    rateRetryTimer = setTimeout(() => fetchRate(attempt + 1), delay);
+    return;
   }
+  if (requestId !== rateRequestId) return;
+  exchangeRate = data.rate;
+  updateCurrencyUi();
+  els.currencyRate.title = `更新于 ${data.date || '今天'}`;
+  calculate();
+}
+
+function rateText() {
+  return `1 ${els.currency.value} ≈ ${rateFormat.format(exchangeRate)} CNY`;
 }
 
 function resultText() {
-  const rate = currentRate();
-  const premium = Number.parseFloat(els.premium.value) || 0;
-  const sale = toNumber(els.salePrice, remainingCny);
-  return `## VPS 剩余价值\n` +
-    `- 续费价格：${els.price.value || 0} ${els.currency.value} / ${cycleNames[cycleDays]}（约 ¥${fmt(toNumber(els.price) * rate)}）\n` +
-    `- 交易日期：${els.tradeDate.value || '-'}\n- 到期日期：${els.dueDate.value || '-'}\n` +
-    `- 剩余：${els.daysRemaining.textContent} 天，价值 ¥${fmt(remainingCny)}（约 ${fmt(remainingOriginal)} ${els.currency.value}）\n` +
-    `- 溢价 / 折价：${premium >= 0 ? '+' : ''}¥${fmt(premium)}\n- 售出价格：¥${fmt(sale)}\n` +
-    `- 汇率：1 ${els.currency.value} ≈ ${rate.toFixed(4)} CNY`;
+  const { price, days, original, remaining, renewal, sale, premium } = valuation;
+  return [
+    '## VPS 剩余价值',
+    `- 续费价格：${fmt(price)} ${els.currency.value} / ${cycleNames[cycleDays]}（约 ¥${fmt(renewal)}）`,
+    `- 交易日期：${els.tradeDate.value || '-'}`,
+    `- 到期日期：${els.dueDate.value || '-'}`,
+    `- 剩余：${days} 天，价值 ¥${fmt(remaining)}（约 ${fmt(original)} ${els.currency.value}）`,
+    `- 溢价 / 折价：${premium >= 0 ? '+' : ''}¥${fmt(premium)}`,
+    `- 售出价格：¥${fmt(sale)}`,
+    `- 汇率：${rateText()}`
+  ].join('\n');
 }
 
 const systemTheme = matchMedia('(prefers-color-scheme: dark)');
@@ -385,7 +399,6 @@ async function generateImage() {
   imageSpinner.style.display = 'block';
 
   try {
-    updateDealBadge();
     resultPanel.classList.add('exporting-card');
     await document.fonts.ready;
     // Match the canvas to the rendered layout; widening only the clone leaves
@@ -426,24 +439,24 @@ function bindEvents() {
   ['price', 'tradeDate', 'dueDate'].forEach((id) => els[id].addEventListener('input', calculate));
   ['tradeDate', 'dueDate'].forEach((id) => els[id].addEventListener('change', calculate));
   els.currency.addEventListener('change', () => fetchRate());
-  window.addEventListener('online', () => { if (exchangeRate == null) fetchRate(); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && exchangeRate == null) fetchRate(); });
+  const retryPendingRate = () => { if (rateRetryTimer) fetchRate(); };
+  window.addEventListener('online', retryPendingRate);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) retryPendingRate(); });
 
   cycleButtons.forEach((btn) => btn.addEventListener('click', () => {
-    cycleDays = Number(btn.dataset.days);
-    cycleButtons.forEach((b) => b.classList.toggle('active', b === btn));
+    setCycle(Number(btn.dataset.days));
     calculate();
   }));
 
   els.salePrice.addEventListener('focus', () => {
-    // Clear only the automatic amount before typing begins. Do not intercept
-    // native insertion or selection: mobile number keyboards need both intact.
-    if (lastDealEdit !== 'sale') els.salePrice.value = '';
+    if (manualSale === null) els.salePrice.value = '';
   });
-  els.salePrice.addEventListener('blur', () => {
-    if (lastDealEdit !== 'sale') syncDealFields();
+  els.salePrice.addEventListener('input', () => {
+    manualSale = readAmount(els.salePrice);
+    adjustment = 0;
+    updateDeal();
   });
-  els.salePrice.addEventListener('input', () => { lastDealEdit = 'sale'; syncDealFields(); });
+  els.salePrice.addEventListener('blur', updateDeal);
 
   els.themeButton.addEventListener('click', toggleTheme);
   els.copyDetails.addEventListener('click', () => copyText(resultText(), '计算结果已复制'));
@@ -463,7 +476,6 @@ function bindEvents() {
 function init() {
   initTheme();
   loadState();
-  setDefaults();
   bindEvents();
   // Remove legacy rate caches; every page load requests the provider's latest rate.
   try { localStorage.removeItem('vps-value-rates-v1'); localStorage.removeItem('vps-value-state-v1'); } catch (_) {}

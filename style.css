@@ -622,6 +622,7 @@ html[data-theme="dark"] .cycle-options button.active {
   background: var(--badge-par-bg);
   color: var(--badge-par-text);
 }
+.export-deal-badge[hidden] { display: none; }
 .export-deal-badge[data-state="premium"] {
   background: var(--badge-premium-bg);
   color: var(--badge-premium-text);
@@ -677,6 +678,7 @@ html[data-theme="dark"] .cycle-options button.active {
 /* Export-only sections */
 .export-header,
 .export-renewal,
+.export-amount,
 .export-footer { display: none; }
 
 .result-panel.exporting-card {
@@ -755,7 +757,27 @@ html[data-theme="dark"] .cycle-options button.active {
 .exporting-card .deal-heading { margin-bottom: 10px; }
 .exporting-card .deal-heading small,
 .exporting-card .action-grid { display: none; }
-.exporting-card .deal-fields label > div { background: var(--surface-2); }
+/* Export text, not the clipped viewport or placeholder of a number input. */
+.exporting-card .deal-fields input { display: none; }
+.exporting-card .deal-fields label > div {
+  background: var(--surface-2);
+  height: auto;
+  min-height: 42px;
+  padding-block: 6px;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  transition: none;
+}
+.exporting-card .export-amount {
+  display: block;
+  flex: 1 0 auto;
+  max-width: calc(100% - 24px);
+  padding: 0 6px;
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.exporting-card .export-deal-badge { margin-left: auto; }
 
 .exporting-card .export-footer {
   display: flex;
@@ -878,6 +900,11 @@ html[data-theme="dark"] dialog::backdrop { background: rgba(0, 0, 0, 0.78); }
 .dialog-actions .button { padding: 0 22px; }
 
 /* Responsive */
+@media (min-width: 901px) and (max-width: 1100px) {
+  .deal-fields { grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.22fr); gap: 8px; }
+  .deal-fields input, .exporting-card .export-amount { font-size: 14px; }
+  .export-deal-badge { padding: 0 6px; font-size: 10px; }
+}
 @media (max-width: 900px) {
   .app-shell {
     width: min(640px, calc(100% - 28px));
@@ -915,7 +942,8 @@ html[data-theme="dark"] dialog::backdrop { background: rgba(0, 0, 0, 0.78); }
   .deal-fields { grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.22fr); gap: 8px; }
   .deal-fields label > div { height: 40px; }
   .deal-fields b { margin-left: 9px; font-size: 13px; }
-  .deal-fields input { font-size: 13.5px; padding: 0 7px; }
+  .deal-fields input, .exporting-card .export-amount { font-size: 13.5px; padding: 0 7px; }
+  .exporting-card .deal-fields label > div { min-height: 40px; }
   #premium { padding: 0 4px 0 6px; }
   .deal-fields label > div:has(#premium) { padding-right: 5px; }
   .export-deal-badge { height: 23px; padding: 0 6px; font-size: 10px; border-radius: 6px; }
