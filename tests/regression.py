@@ -55,6 +55,22 @@ class Calculator(unittest.TestCase):
         self.p.click('#copyDetails')
         return self.p.evaluate('window.copied')
 
+    def test_theme_cycle_and_reset(self):
+        self.p.set_viewport_size({'width': 390, 'height': 844})
+        self.p.goto(URL + '?price=120&currency=CNY&tradeDate=2026-12-01&dueDate=2026-12-16')
+        for x, mode in [(16, 'light'), (89, 'dark'), (55, 'system')]:
+            self.p.click('#themeButton', position={'x': x, 'y': 17})
+            expect(self.loc('html')).to_have_attribute('data-theme-mode', mode)
+        self.p.click('[data-days="30"]')
+        expect(self.loc('[data-days="30"]')).to_have_attribute('aria-pressed', 'true')
+        expect(self.loc('#remainingPercent')).to_have_text('50%')
+        expect(self.loc('#remainingCny')).to_have_text('60.00')
+        self.p.click('#reset')
+        expect(self.loc('#currency')).to_have_value('USD')
+        expect(self.loc('#price')).to_have_value('')
+        expect(self.loc('[data-days="365"]')).to_have_attribute('aria-pressed', 'true')
+        self.assertEqual(self.p.url, URL)
+
     def test_calendar_and_rounding(self):
         self.p.goto(URL + '?currency=CNY&price=30.15&cycle=30&tradeDate=2026-11-01&dueDate=2026-11-02')
         expect(self.loc('#daysRemaining')).to_have_text('1')
@@ -128,11 +144,11 @@ class Calculator(unittest.TestCase):
                 const badge = node.querySelector('#exportDealBadge');
                 const r = value.getBoundingClientRect(), b = badge.getBoundingClientRect();
                 window.capture = [value.innerText, value.clientWidth > 0,
-                    value.scrollWidth <= value.clientWidth, r.right <= b.left + 1 || r.bottom <= b.top];
+                    value.scrollWidth <= value.clientWidth, r.right <= b.left + 1 || r.bottom <= b.top || b.bottom <= r.top];
                 return png(node, options);
             };
         }''')
-        for width in (390, 901, 1280):
+        for width in (320, 390, 901, 1280):
             self.p.set_viewport_size({'width': width, 'height': 844})
             self.p.click('#exportImage')
             self.p.wait_for_function("document.querySelector('#generatedImage').style.display === 'block'")

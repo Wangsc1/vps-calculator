@@ -7,7 +7,7 @@ LABEL org.opencontainers.image.title="VPS Value" \
 
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY vendor/ /usr/share/nginx/html/vendor/
-COPY index.html app.js style.css icon.svg manifest.webmanifest LICENSE NOTICE /usr/share/nginx/html/
+COPY index.html app.js style.css icon.svg server.svg manifest.webmanifest LICENSE NOTICE /usr/share/nginx/html/
 
 EXPOSE 80
 

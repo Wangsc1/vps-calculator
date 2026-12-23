@@ -11,6 +11,8 @@ const els = Object.fromEntries([
 
 const cycleButtons = [...document.querySelectorAll('#cycleOptions button')];
 const resultPanel = els.calculator.querySelector('.result-panel');
+const valueMain = resultPanel.querySelector('.value-main');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const imageSpinner = els.imageStage.querySelector('.spinner');
 const themeTrack = els.themeButton.querySelector('.theme-track');
 const themeThumb = els.themeButton.querySelector('.theme-thumb');
@@ -39,7 +41,6 @@ const dateDisplays = Object.fromEntries(['tradeDate', 'dueDate'].map((id) => {
   label.className = 'date-display';
   label.setAttribute('aria-hidden', 'true');
   input.before(label);
-  input.parentElement.classList.add('has-date-display');
   return [id, label];
 }));
 
@@ -105,11 +106,15 @@ async function copyText(text, message) {
 
 function setCycle(days) {
   cycleDays = cycleNames[days] ? days : 365;
-  cycleButtons.forEach((b) => b.classList.toggle('active', Number(b.dataset.days) === cycleDays));
+  cycleButtons.forEach((button) => {
+    const active = Number(button.dataset.days) === cycleDays;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
 }
 
-function loadState() {
-  if (performance.getEntriesByType('navigation')[0]?.type === 'reload') {
+function loadState(reset = false) {
+  if (reset || performance.getEntriesByType('navigation')[0]?.type === 'reload') {
     history.replaceState(null, '', location.pathname);
   }
   const params = new URLSearchParams(location.search);
@@ -132,13 +137,7 @@ function loadState() {
 
 function updateCurrencyUi() {
   els.currencySymbol.textContent = els.currency.value;
-  const value = document.createElement('span');
-  value.className = 'exchange-rate-value';
-  value.textContent = exchangeRate === null ? '…' : rateFormat.format(exchangeRate);
-  const caption = document.createElement('span');
-  caption.className = 'exchange-rate-caption';
-  caption.textContent = '汇率';
-  els.currencyRate.replaceChildren('· ', caption, ' ', value, ' CNY');
+  els.currencyRate.textContent = exchangeRate === null ? '正在获取汇率…' : rateText();
 }
 
 function estimate(price, days, cycle, rate) {
@@ -175,10 +174,21 @@ function renderValue({ price, days, original, remaining, renewal }) {
   els.exportRateInfo.textContent = hasRate ? `汇率 · ${rateText()}` : '汇率获取中';
   els.remainingProgressBar.style.width = `${percent.toFixed(1)}%`;
   els.remainingPercent.textContent = `${Math.round(percent)}%`;
-  els.remainingCny.textContent = hasRate ? fmt(remaining) : '—';
-  els.remainingOriginal.textContent = `≈ ${fmt(original)} ${els.currency.value}`;
+  const amount = hasRate ? fmt(remaining) : '—';
+  const originalText = fmt(original);
+  valueMain.toggleAttribute('data-long', amount.length > 8);
+  valueMain.toggleAttribute('data-wide', amount.length > 11 || originalText.length > 15);
+  if (amount !== els.remainingCny.textContent) {
+    els.remainingCny.textContent = amount;
+    if (hasRate && !reducedMotion.matches) {
+      els.remainingCny.getAnimations().forEach((anim) => anim.cancel());
+      els.remainingCny.animate([{ transform: 'translateY(4px)', opacity: .76 },
+        { transform: 'translateY(0)', opacity: 1 }], { duration: 180, easing: 'ease-out' });
+    }
+  }
+  els.remainingOriginal.textContent = `≈ ${originalText} ${els.currency.value}`;
   els.daysRemaining.textContent = String(days);
-  els.dueCaption.textContent = els.dueDate.value ? `${els.dueDate.value} 到期` : '未选择到期日';
+  els.dueCaption.textContent = els.dueDate.value || '未选择';
   for (const id of ['copyDetails', 'exportImage', 'premium', 'salePrice']) els[id].disabled = !hasRate;
 }
 
@@ -193,6 +203,7 @@ function updateDeal() {
     els.salePrice.value = ready ? decimal(sale) : '';
   }
   els.premium.value = ready ? decimal(premium) : '';
+  resultPanel.toggleAttribute('data-large-deal', ready && Math.max(decimal(sale).length, els.premium.value.length) > 10);
   els.exportDealBadge.hidden = !ready;
   if (!ready) return;
   els.exportSale.textContent = decimal(sale);
@@ -221,7 +232,7 @@ async function fetchRate(attempt = 0) {
     });
     if (requestId !== rateRequestId) return;
     if ([400, 404, 422].includes(res.status)) {
-      els.currencyRate.textContent = '· 暂无汇率';
+      els.currencyRate.textContent = '暂无汇率，请切换币种';
       els.currencyRate.title = '该币种暂无汇率，请切换币种';
       return;
     }
@@ -232,6 +243,7 @@ async function fetchRate(attempt = 0) {
     }
   } catch (_) {
     if (requestId !== rateRequestId) return;
+    els.currencyRate.textContent = '正在重试汇率…';
     els.currencyRate.title = '汇率获取失败，正在自动重试';
     const delay = RATE_RETRY_MS[Math.min(attempt, RATE_RETRY_MS.length - 1)];
     rateRetryTimer = setTimeout(() => fetchRate(attempt + 1), delay);
@@ -288,21 +300,27 @@ function applyTheme(mode) {
   themeMode = THEME_MODES.includes(mode) ? mode : 'system';
   const dark = themeMode === 'dark' || (themeMode === 'system' && systemTheme.matches);
   const theme = dark ? 'dark' : 'light';
-  const color = dark ? '#0b0c0f' : '#f5f6f8';
+  const color = dark ? '#0d0e18' : '#f5f6fc';
   document.documentElement.dataset.theme = theme;
   document.documentElement.dataset.themeMode = themeMode;
   document.documentElement.style.colorScheme = theme;
   document.documentElement.style.backgroundColor = color;
   document.querySelector('meta[name="color-scheme"]').content = theme;
   document.querySelector('meta[name="theme-color"]').content = color;
-  const label = `外观：${THEME_LABELS[themeMode]}；左右拖动或点击切换`;
+  const label = `外观：${THEME_LABELS[themeMode]}；日间、跟随系统、夜间，点击或拖动切换`;
   els.themeButton.title = label;
   els.themeButton.setAttribute('aria-label', label);
   updateThemeThumb();
 }
 
-function toggleTheme() {
+function toggleTheme(event) {
   if (themeDragMoved) { themeDragMoved = false; return; }
+  if (event.detail > 0) {
+    const track = themeTrack.getBoundingClientRect();
+    const index = Math.floor((event.clientX - track.left) * 3 / track.width);
+    setThemeMode(SLIDER_MODES[Math.min(2, Math.max(0, index))]);
+    return;
+  }
   setThemeMode(THEME_MODES[(THEME_MODES.indexOf(themeMode) + 1) % THEME_MODES.length]);
 }
 
@@ -399,6 +417,7 @@ async function generateImage() {
   imageSpinner.style.display = 'block';
 
   try {
+    els.remainingCny.getAnimations().forEach((anim) => anim.cancel());
     resultPanel.classList.add('exporting-card');
     await document.fonts.ready;
     // Match the canvas to the rendered layout; widening only the clone leaves
@@ -436,6 +455,11 @@ async function generateImage() {
 }
 
 function bindEvents() {
+  $('reset').addEventListener('click', () => {
+    loadState(true);
+    fetchRate();
+    showToast('计算参数已重置');
+  });
   ['price', 'tradeDate', 'dueDate'].forEach((id) => els[id].addEventListener('input', calculate));
   ['tradeDate', 'dueDate'].forEach((id) => els[id].addEventListener('change', calculate));
   els.currency.addEventListener('change', () => fetchRate());
